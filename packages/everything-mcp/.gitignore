@@ -1,0 +1,9 @@
+node_modules/
+dist/
+coverage/
+.env
+*.tsbuildinfo
+
+# `pnpm pack:tgz` output. A build artifact like dist/ — rebuilt from source on
+# demand, and never the thing under review.
+*.tgz

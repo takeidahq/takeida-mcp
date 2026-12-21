@@ -1,0 +1,66 @@
+{
+  "name": "@takeida/concept-mcp",
+  "version": "0.1.0",
+  "description": "Takeida MCP server for Concepts: read, search and write documents through Drafts and Proposals, with an Agent API key.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/takeidahq/takeida-mcp.git",
+    "directory": "packages/concept-mcp"
+  },
+  "homepage": "https://takeida.com",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "takeida"
+  ],
+  "type": "module",
+  "bin": {
+    "takeida-concept-mcp": "./dist/main.js"
+  },
+  "main": "./dist/main.js",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "packageManager": "pnpm@10.34.9",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "tsx watch src/main.ts",
+    "start": "node dist/main.js",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --max-warnings 0",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "tools:list": "tsx src/cli/tools-list.ts",
+    "verify": "pnpm typecheck && pnpm lint && pnpm test",
+    "pack:tgz": "pnpm build && npm pack",
+    "pack:verify": "pnpm verify && pnpm build && npm pack"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "pino": "^9.5.0",
+    "undici": "^7.30.2",
+    "yaml": "^2.7.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.17.0",
+    "@types/node": "^22.10.2",
+    "@vitest/coverage-v8": "^2.1.8",
+    "eslint": "^9.17.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "typescript-eslint": "^8.18.1",
+    "vitest": "^2.1.8"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}

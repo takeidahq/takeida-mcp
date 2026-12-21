@@ -1,0 +1,12 @@
+overrides:
+  # Through the MCP SDK's express, which this server never imports
+  # (it serves on stdio). Raised so the audit carries no runtime high from it,
+  # as the connector does.
+  body-parser@<2.4.0: ^2.4.0 # GHSA-27r3-jxmh-p828
+  proxy-addr@<2.0.8: ^2.0.8 # GHSA-jqcg-44mw-7w3h
+  # Through the SDK's ajv, which validates tool output schemas.
+  fast-uri@<3.1.9: ^3.1.9 # GHSA-333x-w4r6-6crp and nine more
+# esbuild (under vitest) installs its native binary by script; pnpm 10+
+# runs no install script it was not told it may.
+allowBuilds:
+  esbuild: true

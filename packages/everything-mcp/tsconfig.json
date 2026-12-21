@@ -1,0 +1,23 @@
+{
+  "extends": "../concept-mcp/tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "outDir": "./dist",
+    "noEmit": true,
+    // The sibling packages' sources are compiled here, from ../concept-mcp,
+    // ../message-mcp and ../design-mcp. A bare import in one of them looks
+    // for node_modules from that sibling's own folder, which a per-package
+    // install (a test box, CI) leaves empty: so every dependency they share is
+    // resolved from this package's own node_modules instead.
+    "paths": {
+      "zod": ["./node_modules/zod"],
+      "zod/*": ["./node_modules/zod/*"],
+      "undici": ["./node_modules/undici"],
+      "pino": ["./node_modules/pino"],
+      "yaml": ["./node_modules/yaml"],
+      "@modelcontextprotocol/sdk/*": ["./node_modules/@modelcontextprotocol/sdk/dist/esm/*"]
+    }
+  },
+  "include": ["src/**/*", "test/**/*", "../concept-mcp/src/**/*", "../message-mcp/src/**/*"],
+  "exclude": ["dist", "node_modules"]
+}
