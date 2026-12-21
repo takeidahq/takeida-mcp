@@ -1,7 +1,7 @@
 {
   "name": "@takeida/design-mcp",
   "version": "0.1.0",
-  "description": "MCP server for Takeida Design \u2014 projects, files, drafts, proposals, reviews and handoff, for AI agents",
+  "description": "Takeida MCP server for Design: projects, files, drafts, proposals, reviews and handoff, for AI agents, with an Agent API key.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
