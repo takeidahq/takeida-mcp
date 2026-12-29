@@ -40,6 +40,15 @@ jobs:
           done
           [ "$n" -gt 0 ] || { echo "no package has version $TAG"; exit 1; }
           ls -l "$RUNNER_TEMP/tarballs"
+      - name: Every packed file has a real README
+        # npm shows the README that is inside the tarball. One that is missing, or only a line or two, stops the release here.
+        run: |
+          bad=""
+          for t in "$RUNNER_TEMP"/tarballs/*.tgz; do
+            b=$(tar -xzOf "$t" package/README.md 2>/dev/null | wc -c) || b=0
+            [ "$b" -ge 500 ] && echo "$(basename "$t"): README $b bytes" || bad="$bad $(basename "$t")"
+          done
+          [ -z "$bad" ] || { echo "no README, or almost empty:$bad"; exit 1; }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tarballs
@@ -66,7 +75,14 @@ jobs:
           name: tarballs
           path: tarballs
       - name: Publish the tarballs with provenance
+        # Every tarball is tried; one that fails doesn't stop the others. A version already on the registry is skipped,
+        # so a re-run after a fix only publishes what's missing. Any real failure fails the job at the end.
         run: |
-          set -e; n=0
-          for t in tarballs/*.tgz; do npm publish "./$t" --provenance --access public; n=$((n+1)); done
+          n=0; failed=""
+          for t in tarballs/*.tgz; do
+            n=$((n+1)); id=$(tar -xzOf "$t" package/package.json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const p=JSON.parse(s);console.log(p.name+"@"+p.version)})')
+            if npm view "$id" version >/dev/null 2>&1; then echo "$id is already on the registry: skipped"; continue; fi
+            npm publish "./$t" --provenance --access public || { npm view "$id" version >/dev/null 2>&1 && echo "$id published by an earlier attempt: skipped" || failed="$failed $id"; }
+          done
           [ "$n" -gt 0 ] || { echo "no tarball to publish"; exit 1; }
+          [ -z "$failed" ] || { echo "failed:$failed"; exit 1; }

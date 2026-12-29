@@ -83,6 +83,7 @@ export async function resolvePrincipal(
     permissions: me.permissions,
     organization: me.organization,
     features: featuresOn(me),
+    ...(me.agent?.maxFileBytes !== undefined ? { maxFileBytes: me.agent.maxFileBytes } : {}),
   };
 }
 

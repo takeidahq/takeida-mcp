@@ -74,7 +74,16 @@ export const Me = z.object({
   /// The Agent an Agent key belongs to. `principal.name` is its name too: the
   /// label on the key is never reported. Optional, for a server older than it.
   agent: z
-    .object({ id: Uuid.optional(), name: z.string(), slug: z.string(), description: z.string().nullable() })
+    .object({
+      id: Uuid.optional(),
+      name: z.string(),
+      slug: z.string(),
+      description: z.string().nullable(),
+      /// The most one file may be, in bytes: the owner's plan limit, at most
+      /// 200 MiB; 0 is "take no files". Absent from an older server, and dropped
+      /// if malformed, so a bad value never stops the adapter: it falls back to 50 MB.
+      maxFileBytes: z.number().int().nonnegative().optional().catch(undefined),
+    })
     .nullable()
     .optional(),
   organization: OrganizationRef.nullable(),
@@ -182,4 +191,6 @@ export interface Principal {
   readonly organization: OrganizationRef | null;
   /// The switches that are on, by key (`featuresOn`). Absent: treated as all off.
   readonly features?: Readonly<Record<string, boolean>>;
+  /// `agent.maxFileBytes` from `/me`, when the server sent one.
+  readonly maxFileBytes?: number;
 }

@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { TakeidaClient, type FetchLike } from '../src/client/TakeidaClient.js';
 import { encodeEventContent, encodePollContent, parseEventContent, parsePollContent } from '../src/content.js';
 import { openBytes, openMessage, sealBytes, sealMessage, SEAL_OVERHEAD } from '../src/crypto.js';
-import { FileAccessError, localFiles } from '../src/files.js';
+import { DEFAULT_MAX_FILE_BYTES, FileAccessError, fileLimit, localFiles, MAX_FILE_BYTES_CEILING } from '../src/files.js';
+import { Me } from '../src/schemas/identity.js';
 import { createLogger } from '../src/logger.js';
 import { messageTools } from '../src/registry.js';
 import { buildContext, runTool } from '../src/server.js';
@@ -174,6 +175,47 @@ describe('opening a design share', () => {
     const res = await open();
     expect(res.ok).toBe(false);
     expect(JSON.stringify(res.data)).not.toContain('object');
+  });
+});
+
+describe("the owner's plan file limit", () => {
+  const MiB = 1024 * 1024;
+  it('is the operator override when set, else the plan limit from /me, else 50 MB, and never above 200 MiB', () => {
+    expect(fileLimit(10 * MiB, 100 * MiB)).toBe(10 * MiB);
+    expect(fileLimit(undefined, 100 * MiB)).toBe(100 * MiB);
+    expect(fileLimit(undefined, undefined)).toBe(DEFAULT_MAX_FILE_BYTES);
+    expect(fileLimit(undefined, 1024 * MiB)).toBe(MAX_FILE_BYTES_CEILING);
+    expect(fileLimit(undefined, 0)).toBe(0);
+  });
+
+  it('takes no files when the plan says 0: nothing attached, nothing saved', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'mcp-nofiles-'));
+    try {
+      await writeFile(path.join(root, 'a.txt'), 'hello');
+      const files = localFiles(root, 0);
+      await expect(files.read({ path: 'a.txt' })).rejects.toMatchObject({ code: 'file_refused' });
+      await expect(files.save({ filename: 'b.txt', mimeType: 'text/plain', bytes: Buffer.from('x') })).rejects.toMatchObject({ code: 'file_refused' });
+      // And a limit above 0 caps what is saved.
+      await expect(localFiles(root, 2).save({ filename: 'c.txt', mimeType: 'text/plain', bytes: Buffer.from('xyz') })).rejects.toMatchObject({ code: 'file_too_large' });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('reads agent.maxFileBytes from /me, and drops a malformed one rather than refusing the answer', () => {
+    const base = {
+      principal: { type: 'AGENT', id: '7b0c2a4e-1f3d-4b5a-9c6d-2e8f0a1b3c4d', name: 'Scribe' },
+      organization: null,
+      role: null,
+      permissions: [],
+    };
+    const agent = { name: 'Scribe', slug: 'scribe', description: null };
+    expect(Me.parse({ ...base, agent: { ...agent, maxFileBytes: 100 * MiB } }).agent?.maxFileBytes).toBe(100 * MiB);
+    expect(Me.parse({ ...base, agent: { ...agent, maxFileBytes: 0 } }).agent?.maxFileBytes).toBe(0);
+    expect(Me.parse({ ...base, agent: { ...agent, maxFileBytes: 'lots' } }).agent?.maxFileBytes).toBeUndefined();
+    expect(Me.parse({ ...base, agent: { ...agent, maxFileBytes: -1 } }).agent?.maxFileBytes).toBeUndefined();
+    expect(Me.parse({ ...base, agent }).agent?.maxFileBytes).toBeUndefined();
+    expect(Me.parse({ ...base, agent: null }).agent).toBeNull();
   });
 });
 

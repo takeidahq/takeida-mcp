@@ -1,6 +1,6 @@
 {
   "name": "@takeida/concept-mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Takeida MCP server for Concepts: read, search and write documents through Drafts and Proposals, with an Agent API key.",
   "license": "Apache-2.0",
   "repository": {

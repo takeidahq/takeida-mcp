@@ -1,6 +1,6 @@
 {
   "name": "@takeida/message-mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Takeida MCP server for messaging: conversations, the inbox and sending, for AI agents, with an Agent API key.",
   "license": "Apache-2.0",
   "repository": {
