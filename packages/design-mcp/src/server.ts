@@ -12,7 +12,7 @@ import { CONTENT_IS_DATA } from './public-safety.js';
  * the rest are a section away (`takeida_list_tools`, `takeida_use_tool`). */
 
 export const SERVER_NAME = 'takeida-design';
-export const SERVER_VERSION = '0.1.0';
+export const SERVER_VERSION = '0.1.1';
 
 export interface BuildServerOptions {
   principal: Principal;

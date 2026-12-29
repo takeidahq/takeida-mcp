@@ -56,6 +56,7 @@ export async function startup(env: Env, logger: Logger): Promise<StartupResult> 
       role: me.role,
       permissions: me.permissions,
       organization: me.organization,
+      ...(me.agent?.maxFileBytes !== undefined ? { maxFileBytes: me.agent.maxFileBytes } : {}),
     },
   };
 }

@@ -22,7 +22,7 @@ import { actingOf, mountSections, sectionsNote, type Section, type ToolListing }
 import { CONTENT_IS_DATA } from './public-safety.js';
 
 export const SERVER_NAME = 'takeida';
-export const SERVER_VERSION = '0.1.0';
+export const SERVER_VERSION = '0.1.1';
 
 export interface BuildServerOptions {
   principal: Principal;

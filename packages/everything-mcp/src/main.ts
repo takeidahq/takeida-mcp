@@ -7,7 +7,7 @@ import { startup, StartupError } from '../../concept-mcp/src/startup.js';
 import { scrubSecrets } from '../../concept-mcp/src/public-safety.js';
 import { TakeidaClient as DesignClient } from '../../design-mcp/src/client/TakeidaClient.js';
 import { TakeidaClient as MessageClient } from '../../message-mcp/src/client/TakeidaClient.js';
-import { localFiles } from '../../message-mcp/src/files.js';
+import { fileLimit, localFiles } from '../../message-mcp/src/files.js';
 import { EnvError, loadEnv, type Env } from './env.js';
 import { buildServer, SERVER_VERSION } from './server.js';
 
@@ -40,6 +40,7 @@ async function main(): Promise<void> {
     process.exit(1);
   }
   const { principal, client } = resolved;
+  const maxFileBytes = fileLimit(env.TAKEIDA_MAX_FILE_BYTES, principal.maxFileBytes);
 
   const messageClient = new MessageClient({
     baseUrl: env.TAKEIDA_SERVER_URL,
@@ -62,7 +63,7 @@ async function main(): Promise<void> {
     designClient,
     env,
     logger,
-    files: localFiles(env.TAKEIDA_FILES_ROOT ?? null, env.TAKEIDA_MAX_FILE_BYTES),
+    files: localFiles(env.TAKEIDA_FILES_ROOT ?? null, maxFileBytes),
   });
   registerResources(built.server, principal, client, env.TAKEIDA_CONCEPT ?? null);
   registerPrompts(built.server, principal);
@@ -76,6 +77,7 @@ async function main(): Promise<void> {
       listed: built.listedTools.length,
       deferred: built.deferredTools.length,
       filesRoot: env.TAKEIDA_FILES_ROOT ?? null,
+      maxFileBytes,
     },
     'takeida everything mcp ready',
   );

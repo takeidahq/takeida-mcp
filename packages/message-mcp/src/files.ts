@@ -96,6 +96,18 @@ export function safeName(name: string): string {
 const within = (root: string, target: string): boolean => target === root || target.startsWith(root + path.sep);
 
 /// Files on this machine, fenced to one folder. `root` null: files are off.
+/// The fallback when neither the operator nor the server names a limit.
+export const DEFAULT_MAX_FILE_BYTES = 50 * 1024 * 1024;
+/// No limit, from either side, goes above this.
+export const MAX_FILE_BYTES_CEILING = 200 * 1024 * 1024;
+
+/// The largest file this adapter reads or saves: TAKEIDA_MAX_FILE_BYTES when
+/// the operator set it, else the owner's plan limit from `/me`
+/// (`agent.maxFileBytes`; 0 is "take no files"), else 50 MB. Never above 200 MiB.
+export function fileLimit(fromEnv: number | undefined, fromServer: number | undefined): number {
+  return Math.min(fromEnv ?? fromServer ?? DEFAULT_MAX_FILE_BYTES, MAX_FILE_BYTES_CEILING);
+}
+
 export function localFiles(root: string | null, maxBytes: number): FileAccess {
   const off = (): FileAccessError =>
     new FileAccessError(
@@ -104,11 +116,16 @@ export function localFiles(root: string | null, maxBytes: number): FileAccess {
         'attachments may be read from and downloads saved to; nothing outside it is ever touched.',
     );
 
+  // 0: the owner's plan takes no files (`agent.maxFileBytes`).
+  const noFiles = (): FileAccessError =>
+    new FileAccessError('file_refused', "This Agent's plan takes no files, so nothing is attached or saved.");
+
   return {
     mode: 'path',
 
     async read(input) {
       if (root === null) throw off();
+      if (maxBytes === 0) throw noFiles();
       if (!input.path) {
         throw new FileAccessError('file_refused', 'Give the file as `path`: a path inside the files folder.');
       }
@@ -139,6 +156,10 @@ export function localFiles(root: string | null, maxBytes: number): FileAccess {
 
     async save(file, saveAs) {
       if (root === null) throw off();
+      if (maxBytes === 0) throw noFiles();
+      if (file.bytes.length > maxBytes) {
+        throw new FileAccessError('file_too_large', `"${file.filename}" is ${file.bytes.length} bytes; this connection saves at most ${maxBytes}.`);
+      }
       const rootReal = await realpath(root).catch(() => {
         throw new FileAccessError('files_not_configured', `TAKEIDA_FILES_ROOT (${root}) does not exist on this machine.`);
       });

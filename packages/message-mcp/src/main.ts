@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { EnvError, loadEnv, type Env } from './env.js';
-import { localFiles } from './files.js';
+import { fileLimit, localFiles } from './files.js';
 import { createLogger } from './logger.js';
 import { scrubSecrets } from './public-safety.js';
 import { buildServer, SERVER_VERSION } from './server.js';
@@ -32,6 +32,7 @@ async function main(): Promise<void> {
     process.exit(1);
   }
   const { principal, client } = resolved;
+  const maxFileBytes = fileLimit(env.TAKEIDA_MAX_FILE_BYTES, principal.maxFileBytes);
 
   const { server, registeredTools } = buildServer({
     principal,
@@ -39,7 +40,7 @@ async function main(): Promise<void> {
     logger,
     serverUrl: env.TAKEIDA_SERVER_URL,
     maxResults: env.TAKEIDA_MCP_MAX_RESULTS,
-    files: localFiles(env.TAKEIDA_FILES_ROOT ?? null, env.TAKEIDA_MAX_FILE_BYTES),
+    files: localFiles(env.TAKEIDA_FILES_ROOT ?? null, maxFileBytes),
   });
 
   logger.info(
@@ -49,6 +50,7 @@ async function main(): Promise<void> {
       tools: registeredTools.length,
       // Whether files are on is the one thing an operator most often has wrong.
       filesRoot: env.TAKEIDA_FILES_ROOT ?? null,
+      maxFileBytes,
     },
     'takeida message mcp ready',
   );

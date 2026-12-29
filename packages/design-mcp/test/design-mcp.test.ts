@@ -9,7 +9,7 @@ import { pino } from 'pino';
 import { describe, expect, it } from 'vitest';
 import { TakeidaClient } from '../src/client/TakeidaClient.js';
 import { buildServer } from '../src/server.js';
-import { boardLayout } from '../src/design/tools.js';
+import { boardLayout, MAX_RENDER_BYTES } from '../src/design/tools.js';
 import { LIST_TOOLS, USE_TOOL, type ToolListing } from '../src/toolsets.js';
 
 /* The local design adapter: what it lists, how a deferred tool is reached,
@@ -309,7 +309,8 @@ describe('takeida-design-mcp', () => {
         return { status: 201, body: { seq: 2, duplicate: false } };
       }
       if (p === `/design/files/${FILE}/lines/${LINE}/cards`) {
-        expect(q).toContain('assignee=me');
+        // "me" goes as this Agent, as design_board_add gave the card.
+        expect(q).toContain(`assignee=agent%3A${AGENT}`);
         expect(q).toContain('status=TODO%2CIN_PROGRESS');
         return { status: 200, body: { seq: 2, truncated: false, cards: [{ id: '3:1', title: 'Draw it', status: 'TODO', assignee: { kind: 'agent', id: AGENT }, startDate: null, dueDate: '2026-11-06', boardId: '1:1', boardName: 'Plan', section: null, description: null, tags: [] }] } };
       }
@@ -420,5 +421,213 @@ describe('voting and summoning (connector 1A)', () => {
     expect(sent).toEqual({ page: '0:1', rect });
     expect(out.data).toMatchObject({ nextAllowedAt: '2026-12-08T15:00:05Z' });
     expect((await call('design_summon', { page: '0:1', rect: { ...rect, width: 0 } })).isError).toBe(true);
+  });
+
+  it('sends a summon’s frame or section, zoom and person as they were asked', async () => {
+    let sent: unknown;
+    const { call } = await board((p, _q, body) => {
+      if (p !== `/design/files/${FILE}/lines/${LINE}/summon`) return undefined;
+      sent = body;
+      return { status: 200, body: { lineId: LINE, ...(body as object), nextAllowedAt: '2026-12-22T15:00:05Z' } };
+    });
+    const rect = { x: 10, y: 20, width: 300, height: 200 };
+    const person = '44444444-4444-4444-8444-444444444444';
+    const asked = { page: '0:1', rect, focus: { kind: 'frame', nodeId: '3:7' }, zoom: 2, target: { kind: 'person', userId: person } };
+    const out = await call('design_summon', asked);
+    expect(out.isError, JSON.stringify(out.data)).toBe(false);
+    expect(sent).toEqual(asked);
+    expect((await call('design_summon', { page: '0:1', rect, zoom: 'fit', target: { kind: 'everyone' } })).isError).toBe(false);
+    expect(sent).toEqual({ page: '0:1', rect, zoom: 'fit', target: { kind: 'everyone' } });
+    // Outside the editor's zooms, a frame without its node, a person without an id: refused before sending.
+    for (const bad of [{ zoom: 0 }, { zoom: 300 }, { focus: { kind: 'frame' } }, { target: { kind: 'person' } }]) {
+      expect((await call('design_summon', { page: '0:1', rect, ...bad })).isError).toBe(true);
+    }
+  });
+});
+
+describe('the board tools', () => {
+  const FILE = '22222222-2222-4222-8222-222222222222';
+  const LINE = '33333333-3333-4333-8333-333333333333';
+  type Change = { op: string; node: string; type?: string; property?: string; value?: unknown; props?: Record<string, unknown> };
+  /// A file whose writes are kept, beside whatever else `route` answers.
+  async function board(route: (path: string, query: string, body: unknown) => Answer | undefined = () => undefined) {
+    const writes: Change[][] = [];
+    const opened = await open((p, q, body) => {
+      if (p === `/design/files/${FILE}/sessions`) return { status: 201, body: { session: 9 } };
+      if (p === `/design/files/${FILE}/lines/${LINE}/changes`) {
+        writes.push((body as { changes: Change[] }).changes);
+        return { status: 201, body: { seq: 6, duplicate: false } };
+      }
+      return route(p, q, body);
+    });
+    const call = (name: string, args: Record<string, unknown>) => opened.json(USE_TOOL, { name, arguments: { file: FILE, line: LINE, ...args } });
+    return { ...opened, call, writes };
+  }
+  const item = (id: string, type: string, box: { x: number; y: number } | null, properties: Record<string, unknown> = {}, parent = '7:1') => ({
+    id,
+    type,
+    name: id,
+    parent,
+    section: null,
+    text: null,
+    bounds: box ? { ...box, width: 100, height: 50 } : null,
+    tags: [],
+    createdBy: null,
+    properties,
+  });
+
+  it('asks for "me" again after a /me that failed, and keeps the answer once it has one', async () => {
+    let fails = 1;
+    const { call, calls } = await board((p) => {
+      if (p !== '/me') return undefined;
+      if (fails-- > 0) return { status: 503, body: { status: 503, code: 'unavailable', title: 'Unavailable', detail: 'down' } };
+      return { status: 200, body: { principal: { type: 'API_KEY', id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }, agent: { id: AGENT, name: 'Painter' } } };
+    });
+    const card = { board: '7:1', items: [{ type: 'card', text: 'Mine', assignee: 'me' }] };
+    expect((await call('design_board_add', card)).isError).toBe(true);
+    const again = await call('design_board_add', card);
+    expect(again.isError, JSON.stringify(again.data)).toBe(false);
+    expect((await call('design_board_update', { updates: [{ id: '7:5', assignee: 'me' }] })).isError).toBe(false);
+    // Failed once, answered once, then kept.
+    expect(calls.filter((c) => c === '/me')).toHaveLength(2);
+  });
+
+  it('lists the cards of "me" as whoever asks when the key has no Agent', async () => {
+    const asked: string[] = [];
+    const { call } = await board((p, q) => {
+      if (p === '/me') return { status: 200, body: { principal: { type: 'USER', id: AGENT }, agent: null } };
+      if (p === `/design/files/${FILE}/lines/${LINE}/cards`) {
+        asked.push(q);
+        return { status: 200, body: { seq: 2, truncated: false, cards: [] } };
+      }
+      return undefined;
+    });
+    expect((await call('design_board_cards', { assignee: 'me' })).isError).toBe(false);
+    expect((await call('design_board_cards', { assignee: 'none' })).isError).toBe(false);
+    expect(asked[0]).toContain('assignee=me');
+    expect(asked[1]).toContain('assignee=none');
+  });
+
+  it('leaves out a render too big for a model, with a scale that fits', async () => {
+    let size = MAX_RENDER_BYTES + 3;
+    const { call, mcp: big_mcp } = await board((p) => {
+      if (p !== `/design/files/${FILE}/lines/${LINE}/render`) return undefined;
+      const base64 = 'A'.repeat(Math.ceil((size * 4) / 3 / 4) * 4);
+      return { status: 200, body: { lineId: LINE, seq: 3, contentType: 'image/png', width: 8000, height: 6000, warnings: null, base64 } };
+    });
+    const big = await call('design_board_render', { board: '7:1', scale: 2 });
+    expect(big.isError).toBe(false);
+    const omitted = big.data.image_omitted as { bytes: number; max_bytes: number; try_scale: number };
+    expect(omitted.bytes).toBeGreaterThan(MAX_RENDER_BYTES);
+    expect(omitted.max_bytes).toBe(MAX_RENDER_BYTES);
+    // About 2 × √(cap / size) × 0.9: under the cap at the scale it names.
+    expect(omitted.try_scale).toBeGreaterThan(1.7);
+    expect(omitted.try_scale).toBeLessThan(1.8);
+    expect(big.data).toMatchObject({ width: 8000, height: 6000, version: 3 });
+    const raw = await big_mcp.callTool({ name: USE_TOOL, arguments: { name: 'design_render', arguments: { file: FILE, line: LINE, board: '7:1' } } });
+    expect((raw.content as { type: string }[]).some((c) => c.type === 'image')).toBe(false);
+
+    size = MAX_RENDER_BYTES - 1024;
+    const { mcp } = await board((p) => {
+      if (p !== `/design/files/${FILE}/lines/${LINE}/render`) return undefined;
+      return { status: 200, body: { lineId: LINE, seq: 3, contentType: 'image/png', width: 10, height: 10, warnings: null, base64: 'A'.repeat(Math.floor((size * 4) / 3 / 4) * 4) } };
+    });
+    const res = await mcp.callTool({ name: USE_TOOL, arguments: { name: 'design_render', arguments: { file: FILE, line: LINE, board: '7:1' } } });
+    expect((res.content as { type: string }[])[0]!.type).toBe('image');
+  });
+
+  it('lists boards and reads one, in the tool’s own words', async () => {
+    const queries: string[] = [];
+    const { call } = await board((p, q) => {
+      if (p === `/design/files/${FILE}/lines/${LINE}/boards`) {
+        return { status: 200, body: { seq: 4, boards: [{ id: '7:1', name: 'Plan', counts: { STICKY: 2 }, sections: [{ id: '7:4', name: 'Now', itemCount: 2, contentsHidden: false }] }] } };
+      }
+      if (p === `/design/files/${FILE}/lines/${LINE}/boards/7%3A1/items`) {
+        queries.push(q);
+        return { status: 200, body: { seq: 4, board: { id: '7:1' }, items: [item('7:2', 'STICKY', { x: 0, y: 0 }, { stickyColor: 'YELLOW' })], next: null, tags: [] } };
+      }
+      return undefined;
+    });
+    const list = await call('design_board_list', {});
+    expect(list.data).toMatchObject({ line: LINE, version: 4, boards: [{ id: '7:1', name: 'Plan', counts: { STICKY: 2 }, sections: [{ id: '7:4', name: 'Now', item_count: 2, contents_hidden: false }] }] });
+    const read = await call('design_board_read', { board: '7:1', type: 'STICKY', section: '7:4', limit: 900 });
+    expect(read.isError).toBe(true);
+    const ok = await call('design_board_read', { board: '7:1', type: 'STICKY', section: '7:4' });
+    expect(ok.data).toMatchObject({ version: 4, items: [{ id: '7:2', type: 'STICKY', created_by: null, properties: { stickyColor: 'YELLOW' } }] });
+    expect(queries[0]).toContain('type=STICKY');
+    expect(queries[0]).toContain('section=7%3A4');
+    expect(queries[0]).toContain('limit=50');
+  });
+
+  it('connects items already on a board', async () => {
+    const { call, writes } = await board();
+    const out = await call('design_board_connect', { board: '7:1', connections: [{ from: '7:2', to: '7:3', line: 'curved', start_cap: 'circle_filled', from_side: 'auto', to_side: 'top' }] });
+    expect(out.isError, JSON.stringify(out.data)).toBe(false);
+    expect(writes[0]![0]).toMatchObject({
+      op: 'create',
+      type: 'CONNECTOR',
+      props: { parent: '7:1', connectorStart: { node: '7:2' }, connectorEnd: { node: '7:3', magnet: 'TOP' }, connectorLineType: 'CURVED', connectorStartCap: 'CIRCLE_FILLED' },
+    });
+    expect(writes[0]![0]!.props!.connectorStart).not.toHaveProperty('magnet');
+  });
+
+  it('changes words in the item’s own font, colours by type, and takes connectors with what it removes', async () => {
+    const nodes = {
+      '7:2': { id: '7:2', type: 'STICKY', name: 'Old words', characters: 'Old words', styleRuns: [{ start: 0, end: 9, fontFamily: 'Inter', fontStyle: 'Bold', fontSize: 24 }] },
+      '7:3': { id: '7:3', type: 'SHAPE_WITH_TEXT', name: 'Box' },
+      '7:4': { id: '7:4', type: 'CARD', name: 'Task' },
+      '7:5': { id: '7:5', type: 'CONNECTOR', connectorStart: { node: '7:3' }, connectorEnd: { node: '7:2' } },
+      '7:6': { id: '7:6', type: 'CONNECTOR', connectorStart: { node: '7:2' }, connectorEnd: { node: '7:4' } },
+    };
+    const { call, writes } = await board((p) => {
+      if (p === `/design/files/${FILE}/lines/${LINE}/document`) return { status: 200, body: { lineId: LINE, seq: 5, document: { nodes, objects: {} } } };
+      return undefined;
+    });
+    const out = await call('design_board_update', {
+      updates: [
+        { id: '7:2', text: 'New 👋', color: 'pink' },
+        { id: '7:4', color: 'green', status: 'done', assignee: null },
+        { id: '7:3', remove: true },
+      ],
+    });
+    expect(out.isError, JSON.stringify(out.data)).toBe(false);
+    const set = (node: string, property: string) => writes[0]!.find((c) => c.node === node && c.property === property)?.value;
+    expect(set('7:2', 'characters')).toBe('New 👋');
+    expect(set('7:2', 'name')).toBe('New 👋');
+    // The font kept; the end counted in UTF-16, as the engine does.
+    expect(set('7:2', 'styleRuns')).toEqual([{ fontFamily: 'Inter', fontStyle: 'Bold', fontSize: 24, start: 0, end: 6 }]);
+    expect(set('7:2', 'stickyColor')).toBe('PINK');
+    expect(set('7:4', 'cardColor')).toBe('GREEN');
+    expect(set('7:4', 'cardStatus')).toBe('DONE');
+    expect(set('7:4', 'cardAssignee')).toBeNull();
+    expect(set('7:3', 'removed')).toBe(true);
+    // Only the connector joined to the removed shape goes with it.
+    expect(set('7:5', 'removed')).toBe(true);
+    expect(set('7:6', 'removed')).toBeUndefined();
+  });
+
+  it('arranges a section’s items in a row, moving each by where it is in its parent', async () => {
+    const pages: string[] = [];
+    const { call, writes } = await board((p, q) => {
+      if (p !== `/design/files/${FILE}/lines/${LINE}/boards/7%3A1/items`) return undefined;
+      pages.push(q);
+      if (!q.includes('after=')) {
+        return { status: 200, body: { seq: 4, board: {}, items: [item('7:2', 'STICKY', { x: 100, y: 100 }, { transform: [1, 0, 10, 0, 1, 10] }, '7:9')], next: 'p2', tags: [] } };
+      }
+      return {
+        status: 200,
+        body: { seq: 4, board: {}, items: [item('7:3', 'STICKY', { x: 500, y: 300 }, { transform: [1, 0, 410, 0, 1, 210] }, '7:9'), item('7:8', 'STICKY', { x: 0, y: 0 })], next: null, tags: [] },
+      };
+    });
+    const out = await call('design_board_layout', { board: '7:1', section: '7:9', layout: 'row', gap: 20 });
+    expect(out.isError, JSON.stringify(out.data)).toBe(false);
+    expect(pages).toHaveLength(2);
+    expect(out.data).toMatchObject({ arranged: 1 });
+    // 7:2 stays at the origin; 7:3 moves to x 220, y 100 on the board: by −280, −200 in its section.
+    expect(writes[0]).toEqual([
+      { op: 'set', node: '7:3', property: 'x', value: 130 },
+      { op: 'set', node: '7:3', property: 'y', value: 10 },
+    ]);
+    expect((await call('design_board_layout', { board: '7:1', items: ['7:77'], layout: 'grid' })).isError).toBe(true);
   });
 });

@@ -1,6 +1,6 @@
 {
   "name": "@takeida/mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Takeida MCP server: Concepts, messages and design in one, with an Agent API key.",
   "license": "Apache-2.0",
   "repository": {

@@ -6,12 +6,9 @@ export const EnvSchema = ConceptEnvSchema.extend({
   /// The one folder attachments are read from and downloads are saved to.
   /// Unset means files are off, never "anywhere on disk".
   TAKEIDA_FILES_ROOT: z.string().min(1).optional(),
-  TAKEIDA_MAX_FILE_BYTES: z.coerce
-    .number()
-    .int()
-    .min(1)
-    .max(200 * 1024 * 1024)
-    .prefault(50 * 1024 * 1024),
+  /// Unset (the usual case): the owner's plan file limit, from `/me` at
+  /// startup, and 50 MB when the server does not say. Set: this, as an override.
+  TAKEIDA_MAX_FILE_BYTES: z.coerce.number().int().min(1).max(200 * 1024 * 1024).optional(),
 });
 
 export type Env = z.infer<typeof EnvSchema>;

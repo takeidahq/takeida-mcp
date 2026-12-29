@@ -1223,6 +1223,10 @@ const Rendered = z.object({
 
 /// Draws `nodes` of a line and answers the image beside what could not be
 /// drawn as designed: design_render's and design_board_render's work.
+/// The largest render handed back as an image: under the 5 MB a model takes
+/// in one image, with room for the rest of the answer.
+export const MAX_RENDER_BYTES = 4.5 * 1024 * 1024;
+
 async function renderLayers(
   ctx: DesignContext,
   input: { file: string; line?: string | undefined; scale?: number | undefined; format?: 'png' | 'jpg' | 'webp' | undefined; at?: number | undefined; time?: number | undefined },
@@ -1239,6 +1243,19 @@ async function renderLayers(
     },
   });
   const about = { line: out.lineId, version: out.seq, width: out.width, height: out.height, ...(out.warnings ? { warnings: out.warnings } : {}) };
+  // Too big for a model to take: what was drawn, and a scale that fits.
+  const bytes = Math.floor((out.base64.length * 3) / 4);
+  if (bytes > MAX_RENDER_BYTES) {
+    const scale = input.scale ?? 1;
+    const fits = Math.max(0.01, Math.floor(scale * Math.sqrt(MAX_RENDER_BYTES / bytes) * 0.9 * 100) / 100);
+    const image_omitted = {
+      bytes,
+      max_bytes: MAX_RENDER_BYTES,
+      try_scale: fits,
+      message: `The image is ${(bytes / 1048576).toFixed(1)} MB, over the ${MAX_RENDER_BYTES / 1048576} MB a model takes, so it is left out. Render again with \`scale\` ${fits}, or one section or fewer layers.`,
+    };
+    return new ToolContent([{ type: 'text', text: JSON.stringify({ ...about, image_omitted }, null, 2) }]);
+  }
   return new ToolContent([
     { type: 'image', data: out.base64, mimeType: out.contentType },
     { type: 'text', text: JSON.stringify(about, null, 2) },
@@ -1249,7 +1266,7 @@ const RENDER_WARNINGS =
   'The answer says what could not be drawn as designed (fonts substituted, images or library components missing, ' +
   '`missingGlyphs`: characters such as emoji that no font here has, drawn as a box; and `undrawnItems`: board items ' +
   'left out, each with why — `unrouted`, a connector with nothing left at either end, or `unknown_type`; at most 50 are ' +
-  'listed, and `undrawnCount` says how many in all).';
+  'listed, and `undrawnCount` says how many in all). An image over 4.5 MB is left out: `image_omitted` gives a `scale` that fits.';
 
 const render = tool({
   name: 'design_render',
@@ -1526,7 +1543,12 @@ function agentIdOf(ctx: DesignContext): Promise<string | null> {
     id = ctx.client
       .get('/me', z.object({ agent: z.object({ id: z.string() }).passthrough().nullable().optional() }).passthrough())
       .then((me) => me.agent?.id ?? null)
-      .catch(() => null);
+      // A lookup that failed is asked again next time, not kept for the
+      // connection: one bad moment must not lose "me" for the session.
+      .catch(() => {
+        agentIds.delete(ctx);
+        return null;
+      });
     agentIds.set(ctx, id);
   }
   return id;
@@ -1932,12 +1954,16 @@ const boardCards = tool({
     .strict(),
   async execute(input, ctx) {
     const line = await lineOf(ctx, input.file, input.line);
+    // "me" is this Agent, as design_board_add and _update take it. Without an
+    // Agent id (a person's key), the server reads "me" as whoever asks.
+    const me = input.assignee === 'me' ? await agentIdOf(ctx) : null;
+    const assignee = me ? `agent:${me}` : input.assignee;
     const out = await ctx.client.get(
       `/design/files/${enc(input.file)}/lines/${enc(line)}/cards`,
       z.object({ seq: z.number(), cards: z.array(Obj), truncated: z.boolean() }).passthrough(),
       {
         query: {
-          assignee: input.assignee,
+          assignee,
           status: input.status?.map(upper).join(','),
           board: input.board ? realId(ctx, input.file, input.board) : undefined,
           dueBy: input.due_by,
@@ -2293,28 +2319,54 @@ const boardVote = tool({
   },
 });
 
-/// Calls everyone looking at a draft to one place on a page (connector 1A,
-/// route 5): one every few seconds per summoner and draft, shared with the editor.
+/// Calls people looking at a draft to one place on a page (connector 1A,
+/// route 5): a frame, a section or an area, at a zoom, for
+/// everyone or one person. One every few seconds per summoner and draft,
+/// shared with the editor.
 const summon = tool({
   name: 'design_summon',
   category: 'review',
   title: 'Summon people to a spot',
   description:
-    'Brings everyone who has your draft open to one place on a page: the page and a box on it (`rect`: x, y, ' +
-    'width, height, in the page’s coordinates; design_read_tree gives boxes). Drafts only, and only the draft’s ' +
-    'opener or an EDITOR. One every few seconds: the answer says when the next may come (`nextAllowedAt`).',
+    'Brings people who have your draft open live to one place on a page: the page and a box on it (`rect`: x, y, ' +
+    'width, height, in the page’s coordinates; design_read_tree gives boxes). `focus` says what the box is: a frame ' +
+    'or a section (its node id, on that page) or just an area (the default). `zoom` is "fit" (the default: all of ' +
+    'the box, no closer than 100%) or a number (1 = 100%, from 0.02 to 256), centred on the box. `target` is ' +
+    'everyone live in the draft (the default) or one person by user id, who must have the draft open now; only ' +
+    'their own screens are moved. Drafts only, and only the draft’s opener or an EDITOR. One every few seconds: ' +
+    'the answer says when the next may come (`nextAllowedAt`).',
   inputSchema: z
     .object({
       file: FileId,
       line: z.guid().describe('Your draft’s line id.'),
-      page: z.string().min(1).max(40).describe('The page’s node id.'),
+      page: z.string().min(1).max(40).describe('The page’s (or board’s) node id.'),
       rect: z
         .object({ x: z.number().finite(), y: z.number().finite(), width: z.number().finite().positive(), height: z.number().finite().positive() })
         .strict(),
+      focus: z
+        .discriminatedUnion('kind', [
+          z.object({ kind: z.literal('frame'), nodeId: z.string().min(1).max(40) }).strict(),
+          z.object({ kind: z.literal('section'), nodeId: z.string().min(1).max(40) }).strict(),
+          z.object({ kind: z.literal('area') }).strict(),
+        ])
+        .optional()
+        .describe('A frame or a section on the page (its node id), or an area. Left out: an area.'),
+      zoom: z
+        .union([z.literal('fit'), z.number().finite().min(0.02).max(256)])
+        .optional()
+        .describe('"fit", or the zoom to show it at (1 = 100%). Left out: "fit".'),
+      target: z
+        .discriminatedUnion('kind', [
+          z.object({ kind: z.literal('everyone') }).strict(),
+          z.object({ kind: z.literal('person'), userId: z.guid() }).strict(),
+        ])
+        .optional()
+        .describe('Everyone live in the draft, or one person who has it open. Left out: everyone.'),
     })
     .strict(),
   async execute(input, ctx) {
-    return ctx.client.post(`/design/files/${enc(input.file)}/lines/${enc(input.line)}/summon`, Obj, { body: { page: input.page, rect: input.rect } });
+    const { file, line, ...body } = input;
+    return ctx.client.post(`/design/files/${enc(file)}/lines/${enc(line)}/summon`, Obj, { body });
   },
 });
 

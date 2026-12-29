@@ -26,7 +26,7 @@ import type { Env } from './env.js';
  */
 
 export const SERVER_NAME = 'takeida';
-export const SERVER_VERSION = '0.1.0';
+export const SERVER_VERSION = '0.1.1';
 
 export interface BuildServerOptions {
   principal: Principal;
